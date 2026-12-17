@@ -7,7 +7,7 @@ namespace IlluminationScheduleGen
 	{
 		static void Main(string[] args)
 		{
-			var tasmotaHost = "192.168.88.26";
+			var tasmotaHost = "192.168.88.148";
 
 			var scheduleStart = new DateTimeOffset(DateTime.Today);
 
@@ -19,13 +19,15 @@ namespace IlluminationScheduleGen
 			var weekendMorningSwitchOnTime = TimeSpan.FromHours(8.0);
 			var weekendEveningSwitchOffTime = TimeSpan.FromHours(24.5);
 
-			var sunriseShift = TimeSpan.FromMinutes(-20);
+			// shifts applied to civil dawn (morning switch off) and civil dusk (evening switch on)
+			var sunriseShift = TimeSpan.FromMinutes(0);
 			var sunsetShift = TimeSpan.FromMinutes(0);
 
 			// format: MM-DD, at these days, at evening illumination will not be switched off
 			var wholeNightIlluminationDaysDefault = true;
 			var wholeNightIlluminationDays = new List<string>
 			{
+				"12-25",
 				"12-31"
 			};
 
@@ -101,8 +103,9 @@ namespace IlluminationScheduleGen
 
 				var cel = Celestial.CalculateCelestialTimes(53.893009, 27.567444, day4Calculate.LocalDateTime, timeOffset.Hours);
 
-				var sunrise = cel.SunRise.Value.TimeOfDay + sunriseShift;
-				var sunset = cel.SunSet.Value.TimeOfDay + sunsetShift;
+				// civil twilight: switch off at civil dawn (morning), switch on at civil dusk (evening)
+				var civilDawn = cel.AdditionalSolarTimes?.CivilDawn?.TimeOfDay;
+				var civilDusk = cel.AdditionalSolarTimes?.CivilDusk?.TimeOfDay;
 
 				var day = new DateTimeOffset(day4Calculate.Year, day4Calculate.Month, day4Calculate.Day, 0, 0, 0, timeOffset);
 
@@ -110,25 +113,35 @@ namespace IlluminationScheduleGen
 
 				var isMorningWeekend = day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
 				var morningSwitchOn = day + (isMorningWeekend ? weekendMorningSwitchOnTime : morningSwitchOnTime);
-				var morningSwitchOff = day + sunrise;
+				DateTimeOffset? morningSwitchOff = civilDawn.HasValue ? day + civilDawn.Value + sunriseShift : null;
 
 				var isEveningWeekend = day.DayOfWeek == DayOfWeek.Friday || day.DayOfWeek == DayOfWeek.Saturday;
-				var eveningSwitchOn = day + sunset;
+				DateTimeOffset? eveningSwitchOn = civilDusk.HasValue ? day + civilDusk.Value + sunsetShift : null;
 				var eveningSwitchOff = day + (isEveningWeekend ? weekendEveningSwitchOffTime : eveningSwitchOffTime);
 
-				if (morningSwitchOff - morningSwitchOn > TimeSpan.Zero)
+				if (civilDawn == null)
+				{
+					Console.WriteLine("# No civil dawn");
+				}
+				else if (morningSwitchOff!.Value - morningSwitchOn > TimeSpan.Zero)
 				{
 					Console.WriteLine($"{morningSwitchOn.Minute} {morningSwitchOn.Hour} {morningSwitchOn.Day} {morningSwitchOn.Month} * {switchOnCmd}");
-					Console.WriteLine($"{morningSwitchOff.Minute} {morningSwitchOff.Hour} {morningSwitchOff.Day} {morningSwitchOff.Month} * {switchOffCmd}");
+					var off = morningSwitchOff.Value;
+					Console.WriteLine($"{off.Minute} {off.Hour} {off.Day} {off.Month} * {switchOffCmd}");
 				}
 				else
 				{
 					Console.WriteLine("# No morning illumination");
 				}
 
-				if (eveningSwitchOff - eveningSwitchOn > TimeSpan.Zero)
+				if (civilDusk == null)
 				{
-					Console.WriteLine($"{eveningSwitchOn.Minute} {eveningSwitchOn.Hour} {eveningSwitchOn.Day} {eveningSwitchOn.Month} * {switchOnCmd}");
+					Console.WriteLine("# No civil dusk");
+				}
+				else if (eveningSwitchOff - eveningSwitchOn!.Value > TimeSpan.Zero)
+				{
+					var on = eveningSwitchOn.Value;
+					Console.WriteLine($"{on.Minute} {on.Hour} {on.Day} {on.Month} * {switchOnCmd}");
 
 					if (!wholeNightIlluminationDays.Contains($"{day.Month:D2}-{day.Day:D2}"))
 					{
